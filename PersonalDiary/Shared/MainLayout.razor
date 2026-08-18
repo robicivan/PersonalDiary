@@ -1,0 +1,45 @@
+@inherits LayoutComponentBase
+@inject ThemeService ThemeService
+@implements IDisposable
+
+<PageTitle>PersonalDiary</PageTitle>
+
+<div class="page @(ThemeService.IsDark ? "dark-theme" : "")">
+    <div class="sidebar">
+        <NavMenu />
+    </div>
+
+    <main>
+        <div class="top-row px-4">
+            <AuthorizeView>
+                <Authorized Context="auth">
+                    <span>Prijavljen kao: @auth.User.Identity?.Name</span>
+                    <a class="btn btn-sm btn-outline-secondary ms-2" href="/logout">Odjava</a>
+                </Authorized>
+                <NotAuthorized>
+                    <a href="/login">Prijava</a>
+                </NotAuthorized>
+            </AuthorizeView>
+
+            <button class="btn btn-sm theme-toggle ms-3" @onclick="ThemeService.Toggle">
+                @(ThemeService.IsDark ? "☀️ Svijetla" : "🌙 Tamna")
+            </button>
+        </div>
+
+        <article class="content px-4">
+            @Body
+        </article>
+    </main>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        ThemeService.OnThemeChanged += StateHasChanged;
+    }
+
+    public void Dispose()
+    {
+        ThemeService.OnThemeChanged -= StateHasChanged;
+    }
+}

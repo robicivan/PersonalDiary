@@ -1,0 +1,220 @@
+@page "/diary"
+@inject AppDbContext DbContext
+@inject UserContextService UserContext
+@inject NavigationManager NavigationManager
+@inject EncryptionService EncryptionService
+
+<h1>Moj dnevnik</h1>
+
+@if (userId == 0)
+{
+    <p>Niste prijavljeni. <a href="/login?returnUrl=/diary">Prijavite se</a></p>
+}
+else if (!entriesLoaded)
+{
+    <p><em>Učitavanje...</em></p>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <button class="btn btn-success" @onclick="CreateEntry">Novi zapis</button>
+    </div>
+
+    <div class="mb-3 position-relative">
+        <input type="search" class="form-control pe-5"
+               placeholder="Pretraži po naslovu ili sadržaju..."
+               @bind="searchQuery" @bind:event="oninput" />
+        @if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            <button class="btn btn-sm position-absolute top-50 end-0 translate-middle-y me-2 p-0 border-0 bg-transparent text-muted"
+                    @onclick="ClearSearch" title="Obriši pretragu">✕</button>
+        }
+    </div>
+
+    @if (allTags.Count > 0)
+    {
+        <div class="mb-3">
+            <strong>Filtriraj po oznaci:</strong>
+            <div class="d-flex gap-2 flex-wrap mt-1">
+                <button class="btn btn-sm @(activeTag == null ? "btn-secondary" : "btn-outline-secondary")"
+                        @onclick="() => SetFilter(null)">Sve</button>
+                @foreach (var tag in allTags)
+                {
+                    <button class="btn btn-sm @(activeTag == tag ? "btn-primary" : "btn-outline-primary")"
+                            @onclick="() => SetFilter(tag)">@tag</button>
+                }
+            </div>
+        </div>
+    }
+
+    @if (!FilteredEntries.Any())
+    {
+        <p class="text-muted">@EmptyMessage</p>
+    }
+    else
+    {
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Naslov</th>
+                    <th>Oznake</th>
+                    <th>Datum (UTC)</th>
+                    <th>Šifrirano</th>
+                    <th>Akcije</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var entry in FilteredEntries)
+                {
+                    <tr>
+                        <td>@HighlightTitle(entry.Title)</td>
+                        <td>
+                            @foreach (var tag in entry.GetTagList())
+                            {
+                                <button class="badge bg-primary border-0 me-1" @onclick="() => SetFilter(tag)">@tag</button>
+                            }
+                        </td>
+                        <td>@entry.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>@(entry.IsEncrypted ? "DA" : "NE")</td>
+                        <td>
+                            <button class="btn btn-sm btn-primary me-1" @onclick="() => EditEntry(entry.Id)">Uredi</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteEntry(entry.Id)">Obriši</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    private readonly List<DiaryEntry> entries = new();
+    private readonly Dictionary<int, string> decryptedCache = new();
+    private List<string> allTags = new();
+    private string? activeTag;
+    private string searchQuery = string.Empty;
+    private User? currentUser;
+    private int userId;
+    private bool entriesLoaded;
+
+    private string EmptyMessage => string.IsNullOrWhiteSpace(searchQuery)
+        ? "Trenutno ne postoji nijedan zapis."
+        : $"Nema rezultata za „{searchQuery}“.";
+
+    private IEnumerable<DiaryEntry> FilteredEntries
+    {
+        get
+        {
+            var result = entries.AsEnumerable();
+
+            if (activeTag != null)
+                result = result.Where(entry => entry.GetTagList().Contains(activeTag));
+
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                var query = searchQuery.Trim();
+                result = result.Where(entry =>
+                    entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    GetSearchableContent(entry).Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return result;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticatedUserId = await UserContext.GetUserIdAsync();
+        if (authenticatedUserId is null)
+            return;
+
+        userId = authenticatedUserId.Value;
+        await LoadEntries();
+        entriesLoaded = true;
+    }
+
+    private async Task LoadEntries()
+    {
+        decryptedCache.Clear();
+        currentUser = await DbContext.Users.FindAsync(userId);
+
+        entries.Clear();
+        entries.AddRange(await DbContext.DiaryEntries
+            .Include(entry => entry.EntryTags)
+            .ThenInclude(entryTag => entryTag.Tag)
+            .Where(entry => entry.UserId == userId)
+            .OrderByDescending(entry => entry.CreatedAt)
+            .ToListAsync());
+
+        allTags = entries
+            .SelectMany(entry => entry.GetTagList())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(tag => tag)
+            .ToList();
+    }
+
+    private string GetSearchableContent(DiaryEntry entry)
+    {
+        if (!entry.IsEncrypted)
+            return entry.Content;
+
+        if (decryptedCache.TryGetValue(entry.Id, out var cached))
+            return cached;
+
+        if (currentUser == null)
+            return string.Empty;
+
+        try
+        {
+            var plainText = EncryptionService.Decrypt(
+                entry.Content, currentUser.EncryptionKey, currentUser.EncryptionIV);
+            decryptedCache[entry.Id] = plainText;
+            return plainText;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private RenderFragment HighlightTitle(string title) => builder =>
+    {
+        if (string.IsNullOrWhiteSpace(searchQuery))
+        {
+            builder.AddContent(0, title);
+            return;
+        }
+
+        var query = searchQuery.Trim();
+        var index = title.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            builder.AddContent(0, title);
+            return;
+        }
+
+        builder.AddContent(0, title[..index]);
+        builder.OpenElement(1, "mark");
+        builder.AddContent(2, title.Substring(index, query.Length));
+        builder.CloseElement();
+        builder.AddContent(3, title[(index + query.Length)..]);
+    };
+
+    private void CreateEntry() => NavigationManager.NavigateTo("/diary/new");
+    private void EditEntry(int id) => NavigationManager.NavigateTo($"/diary/{id}");
+    private void ClearSearch() => searchQuery = string.Empty;
+    private void SetFilter(string? tag) => activeTag = tag;
+
+    private async Task DeleteEntry(int id)
+    {
+        var entry = await DbContext.DiaryEntries
+            .SingleOrDefaultAsync(candidate => candidate.Id == id && candidate.UserId == userId);
+
+        if (entry == null)
+            return;
+
+        DbContext.DiaryEntries.Remove(entry);
+        await DbContext.SaveChangesAsync();
+        await LoadEntries();
+    }
+}

@@ -1,0 +1,224 @@
+@page "/overview"
+@using System.Text.RegularExpressions
+@inject AppDbContext DbContext
+@inject UserContextService UserContext
+@inject EncryptionService EncryptionService
+@inject NavigationManager NavigationManager
+
+<PageTitle>Pregled aktivnosti</PageTitle>
+
+<h1>Pregled aktivnosti</h1>
+
+@if (userId == 0)
+{
+    <p>Niste prijavljeni. <a href="/login?returnUrl=/overview">Prijavite se</a></p>
+}
+else if (!loaded)
+{
+    <p><em>Učitavanje...</em></p>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <p class="text-muted mb-0">Kratak pregled vašeg pisanja i navika.</p>
+        <a class="btn btn-success" href="/diary/new">Novi zapis</a>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-sm-6 col-xl-3">
+            <div class="card overview-card h-100"><div class="card-body">
+                <div class="text-muted">Ukupno zapisa</div>
+                <div class="overview-number">@entries.Count</div>
+            </div></div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card overview-card h-100"><div class="card-body">
+                <div class="text-muted">Napisane riječi</div>
+                <div class="overview-number">@totalWords.ToString("N0")</div>
+            </div></div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card overview-card h-100"><div class="card-body">
+                <div class="text-muted">Zapisa u zadnjih 30 dana</div>
+                <div class="overview-number">@entriesLastThirtyDays</div>
+            </div></div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card overview-card h-100"><div class="card-body">
+                <div class="text-muted">Trenutačni niz dana</div>
+                <div class="overview-number">@currentStreak</div>
+                <small class="text-muted">uzastopnih dana s zapisom</small>
+            </div></div>
+        </div>
+    </div>
+
+    @if (!entries.Any())
+    {
+        <div class="alert alert-info">Još nema zapisa. <a href="/diary/new">Napišite prvi zapis</a> i ovdje ćete vidjeti pregled aktivnosti.</div>
+    }
+    else
+    {
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <section class="card h-100">
+                    <div class="card-header">Aktivnost po mjesecima</div>
+                    <div class="card-body">
+                        @foreach (var month in monthlyActivity)
+                        {
+                            <div class="activity-row">
+                                <span>@month.Month.ToString("MMMM yyyy")</span>
+                                <div class="progress flex-grow-1" role="progressbar" aria-label="@month.Month.ToString("MMMM yyyy")" aria-valuenow="@month.Count" aria-valuemin="0" aria-valuemax="@maxMonthlyEntries">
+                                    <div class="progress-bar" style="width: @GetActivityWidth(month.Count)"></div>
+                                </div>
+                                <strong>@month.Count</strong>
+                            </div>
+                        }
+                    </div>
+                </section>
+            </div>
+            <div class="col-lg-5">
+                <section class="card h-100">
+                    <div class="card-header">Najčešće oznake</div>
+                    <div class="card-body">
+                        @if (!popularTags.Any())
+                        {
+                            <p class="text-muted mb-0">Još nema dodanih oznaka.</p>
+                        }
+                        else
+                        {
+                            <ul class="list-group list-group-flush">
+                                @foreach (var tag in popularTags)
+                                {
+                                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                                        <span class="badge bg-primary">@tag.Name</span>
+                                        <span>@tag.Count @(tag.Count == 1 ? "zapis" : "zapisa")</span>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                </section>
+            </div>
+            <div class="col-12">
+                <section class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span>Najnoviji zapisi</span>
+                        <a class="btn btn-sm btn-outline-primary" href="/diary">Otvori dnevnik</a>
+                    </div>
+                    <div class="list-group list-group-flush">
+                        @foreach (var entry in entries.OrderByDescending(entry => entry.CreatedAt).Take(5))
+                        {
+                            <button class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" @onclick="() => EditEntry(entry.Id)">
+                                <span>
+                                    <strong>@entry.Title</strong>
+                                    @if (entry.GetTagList().Any())
+                                    {
+                                        <small class="d-block mt-1">
+                                            @string.Join(", ", entry.GetTagList())
+                                        </small>
+                                    }
+                                </span>
+                                <small class="text-muted">@entry.CreatedAt.ToString("dd.MM.yyyy")</small>
+                            </button>
+                        }
+                    </div>
+                </section>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private readonly List<DiaryEntry> entries = new();
+    private readonly List<MonthActivity> monthlyActivity = new();
+    private readonly List<TagUsage> popularTags = new();
+    private int userId;
+    private int totalWords;
+    private int entriesLastThirtyDays;
+    private int currentStreak;
+    private int maxMonthlyEntries = 1;
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticatedUserId = await UserContext.GetUserIdAsync();
+        if (authenticatedUserId is null)
+            return;
+
+        userId = authenticatedUserId.Value;
+        var currentUser = await DbContext.Users.FindAsync(userId);
+        if (currentUser == null)
+            return;
+
+        entries.AddRange(await DbContext.DiaryEntries
+            .Include(entry => entry.EntryTags)
+            .ThenInclude(entryTag => entryTag.Tag)
+            .Where(entry => entry.UserId == userId)
+            .ToListAsync());
+
+        totalWords = entries.Sum(entry => CountWords(GetContent(entry, currentUser)));
+
+        var today = DateTime.UtcNow.Date;
+        entriesLastThirtyDays = entries.Count(entry => entry.CreatedAt.Date >= today.AddDays(-29));
+        currentStreak = CalculateStreak(entries.Select(entry => entry.CreatedAt.Date), today);
+        BuildMonthlyActivity(today);
+        BuildPopularTags();
+        loaded = true;
+    }
+
+    private string GetContent(DiaryEntry entry, User currentUser)
+    {
+        if (!entry.IsEncrypted)
+            return entry.Content;
+
+        try
+        {
+            return EncryptionService.Decrypt(entry.Content, currentUser.EncryptionKey, currentUser.EncryptionIV);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private void BuildMonthlyActivity(DateTime today)
+    {
+        for (var offset = 5; offset >= 0; offset--)
+        {
+            var month = new DateTime(today.Year, today.Month, 1).AddMonths(-offset);
+            var count = entries.Count(entry => entry.CreatedAt.Year == month.Year && entry.CreatedAt.Month == month.Month);
+            monthlyActivity.Add(new MonthActivity(month, count));
+        }
+
+        maxMonthlyEntries = Math.Max(1, monthlyActivity.Max(month => month.Count));
+    }
+
+    private void BuildPopularTags()
+    {
+        popularTags.AddRange(entries
+            .SelectMany(entry => entry.GetTagList())
+            .GroupBy(tag => tag, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new TagUsage(group.Key, group.Count()))
+            .OrderByDescending(tag => tag.Count)
+            .ThenBy(tag => tag.Name)
+            .Take(5));
+    }
+
+    private static int CountWords(string content) => Regex.Matches(content, @"\S+").Count;
+
+    private static int CalculateStreak(IEnumerable<DateTime> entryDates, DateTime today)
+    {
+        var dates = entryDates.ToHashSet();
+        var streak = 0;
+        for (var day = today; dates.Contains(day); day = day.AddDays(-1))
+            streak++;
+
+        return streak;
+    }
+
+    private string GetActivityWidth(int count) => $"{(count * 100d / maxMonthlyEntries):0}%";
+    private void EditEntry(int id) => NavigationManager.NavigateTo($"/diary/{id}");
+
+    private sealed record MonthActivity(DateTime Month, int Count);
+    private sealed record TagUsage(string Name, int Count);
+}

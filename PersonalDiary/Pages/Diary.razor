@@ -3,6 +3,7 @@
 @inject UserContextService UserContext
 @inject NavigationManager NavigationManager
 @inject EncryptionService EncryptionService
+@inject IJSRuntime JS
 
 <h1>Moj dnevnik</h1>
 
@@ -17,6 +18,7 @@ else if (!entriesLoaded)
 else
 {
     <div class="d-flex justify-content-between align-items-center mb-3">
+        <a class="btn btn-outline-primary" href="/overview">Pregled aktivnosti</a>
         <button class="btn btn-success" @onclick="CreateEntry">Novi zapis</button>
     </div>
 
@@ -47,6 +49,30 @@ else
         </div>
     }
 
+    <div class="diary-filters mb-4 p-3 border rounded">
+        <div class="row g-3 align-items-end">
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="fromDate">Od datuma (UTC)</label>
+                <input id="fromDate" type="date" class="form-control" @bind="fromDate" />
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="toDate">Do datuma (UTC)</label>
+                <input id="toDate" type="date" class="form-control" @bind="toDate" />
+            </div>
+            <div class="col-sm-8 col-lg-4">
+                <label class="form-label" for="sortOrder">Poredaj po</label>
+                <select id="sortOrder" class="form-select" @bind="sortOrder">
+                    <option value="newest">Najnovijem zapisu</option>
+                    <option value="oldest">Najstarijem zapisu</option>
+                    <option value="title">Naslovu (A – Ž)</option>
+                </select>
+            </div>
+            <div class="col-sm-4 col-lg-2">
+                <button class="btn btn-outline-secondary w-100" @onclick="ClearFilters">Očisti filtre</button>
+            </div>
+        </div>
+    </div>
+
     @if (!FilteredEntries.Any())
     {
         <p class="text-muted">@EmptyMessage</p>
@@ -74,7 +100,13 @@ else
                                 <button class="badge bg-primary border-0 me-1" @onclick="() => SetFilter(tag)">@tag</button>
                             }
                         </td>
-                        <td>@entry.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>
+                            @entry.CreatedAt.ToString("yyyy-MM-dd HH:mm")
+                            @if (entry.UpdatedAt is not null)
+                            {
+                                <small class="d-block text-muted">Uređeno @entry.UpdatedAt.Value.ToString("yyyy-MM-dd HH:mm")</small>
+                            }
+                        </td>
                         <td>@(entry.IsEncrypted ? "DA" : "NE")</td>
                         <td>
                             <button class="btn btn-sm btn-primary me-1" @onclick="() => EditEntry(entry.Id)">Uredi</button>
@@ -93,12 +125,15 @@ else
     private List<string> allTags = new();
     private string? activeTag;
     private string searchQuery = string.Empty;
+    private DateTime? fromDate;
+    private DateTime? toDate;
+    private string sortOrder = "newest";
     private User? currentUser;
     private int userId;
     private bool entriesLoaded;
 
     private string EmptyMessage => string.IsNullOrWhiteSpace(searchQuery)
-        ? "Trenutno ne postoji nijedan zapis."
+        ? "Trenutno ne postoji nijedan zapis za odabrane filtre."
         : $"Nema rezultata za „{searchQuery}“.";
 
     private IEnumerable<DiaryEntry> FilteredEntries
@@ -118,7 +153,18 @@ else
                     GetSearchableContent(entry).Contains(query, StringComparison.OrdinalIgnoreCase));
             }
 
-            return result;
+            if (fromDate is not null)
+                result = result.Where(entry => entry.CreatedAt.Date >= fromDate.Value.Date);
+
+            if (toDate is not null)
+                result = result.Where(entry => entry.CreatedAt.Date <= toDate.Value.Date);
+
+            return sortOrder switch
+            {
+                "oldest" => result.OrderBy(entry => entry.CreatedAt),
+                "title" => result.OrderBy(entry => entry.Title, StringComparer.OrdinalIgnoreCase),
+                _ => result.OrderByDescending(entry => entry.CreatedAt)
+            };
         }
     }
 
@@ -203,6 +249,15 @@ else
     private void CreateEntry() => NavigationManager.NavigateTo("/diary/new");
     private void EditEntry(int id) => NavigationManager.NavigateTo($"/diary/{id}");
     private void ClearSearch() => searchQuery = string.Empty;
+    private void ClearFilters()
+    {
+        searchQuery = string.Empty;
+        activeTag = null;
+        fromDate = null;
+        toDate = null;
+        sortOrder = "newest";
+    }
+
     private void SetFilter(string? tag) => activeTag = tag;
 
     private async Task DeleteEntry(int id)
@@ -211,6 +266,10 @@ else
             .SingleOrDefaultAsync(candidate => candidate.Id == id && candidate.UserId == userId);
 
         if (entry == null)
+            return;
+
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"Obrisati zapis „{entry.Title}“? Ova se radnja ne može poništiti.");
+        if (!confirmed)
             return;
 
         DbContext.DiaryEntries.Remove(entry);

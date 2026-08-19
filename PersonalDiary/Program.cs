@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using PersonalDiary.Data;
 using PersonalDiary.Services;
+using PersonalDiary.Shared;
 
 namespace PersonalDiary
 {

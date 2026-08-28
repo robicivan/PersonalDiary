@@ -5,6 +5,9 @@
 @inject UserContextService UserContext
 @inject NavigationManager NavigationManager
 @inject EncryptionService EncryptionService
+@inject IJSRuntime JS
+
+<PageTitle>@(Id == 0 ? "Novi zapis" : "Uredi zapis")</PageTitle>
 
 <h1>@(Id == 0 ? "Novi zapis" : "Uredi zapis")</h1>
 
@@ -16,6 +19,11 @@ else if (!loaded)
 {
     <p><em>Učitavanje...</em></p>
 }
+else if (!string.IsNullOrEmpty(loadError))
+{
+    <div class="alert alert-danger" role="alert">@loadError</div>
+    <button class="btn btn-secondary" type="button" @onclick="Cancel">Natrag na dnevnik</button>
+}
 else
 {
     <EditForm Model="entryModel" OnValidSubmit="SaveEntry">
@@ -24,13 +32,13 @@ else
 
         <div class="mb-3">
             <label class="form-label" for="title">Naslov</label>
-            <InputText id="title" class="form-control" @bind-Value="entryModel.Title" />
+            <InputText id="title" class="form-control" maxlength="200" autofocus @bind-Value="entryModel.Title" />
             <ValidationMessage For="() => entryModel.Title" />
         </div>
 
         <div class="mb-3">
             <label class="form-label" for="content">Sadržaj</label>
-            <InputTextArea id="content" class="form-control" rows="10" @bind-Value="entryModel.Content" />
+            <InputTextArea id="content" class="form-control" rows="12" maxlength="50000" @bind-Value="entryModel.Content" />
             <ValidationMessage For="() => entryModel.Content" />
         </div>
 
@@ -49,8 +57,9 @@ else
 
             <div class="input-group">
                 <input class="form-control" placeholder="Dodaj novu oznaku"
+                       @ref="tagInput"
                        @bind="newTagInput" @bind:event="oninput"
-                       @onkeydown="HandleTagKeyDown" />
+                       @onkeyup="HandleTagKeyUp" />
                 <button type="button" class="btn btn-outline-secondary" @onclick="AddTag">Dodaj novu</button>
             </div>
 
@@ -74,8 +83,13 @@ else
             <label class="form-check-label" for="encrypt">Šifriraj sadržaj</label>
         </div>
 
-        <button class="btn btn-primary" type="submit">Spremi</button>
-        <button class="btn btn-secondary ms-2" type="button" @onclick="Cancel">Odustani</button>
+        @if (!string.IsNullOrEmpty(saveError))
+        {
+            <div class="alert alert-danger" role="alert">@saveError</div>
+        }
+
+        <button class="btn btn-primary" type="submit" disabled="@isSaving">@(isSaving ? "Spremanje..." : "Spremi")</button>
+        <button class="btn btn-secondary ms-2" type="button" disabled="@isSaving" @onclick="Cancel">Odustani</button>
     </EditForm>
 }
 
@@ -90,6 +104,10 @@ else
     private string newTagInput = string.Empty;
     private string selectedExistingTag = string.Empty;
     private bool loaded;
+    private bool isSaving;
+    private string? loadError;
+    private string? saveError;
+    private ElementReference tagInput;
 
     protected override async Task OnInitializedAsync()
     {
@@ -117,9 +135,18 @@ else
             }
 
             entryModel.Title = existing.Title;
-            entryModel.Content = existing.IsEncrypted
-                ? EncryptionService.Decrypt(existing.Content, currentUser.EncryptionKey, currentUser.EncryptionIV)
-                : existing.Content;
+            try
+            {
+                entryModel.Content = existing.IsEncrypted
+                    ? EncryptionService.Decrypt(existing.Content, currentUser.EncryptionKey, currentUser.EncryptionIV)
+                    : existing.Content;
+            }
+            catch
+            {
+                loadError = "Sadržaj zapisa nije moguće dešifrirati. Zapis nije promijenjen.";
+                loaded = true;
+                return;
+            }
             entryModel.IsEncrypted = existing.IsEncrypted;
             currentTags.AddRange(existing.GetTagList());
         }
@@ -131,6 +158,12 @@ else
             .ToListAsync();
 
         loaded = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && loaded && string.IsNullOrEmpty(loadError))
+            await JS.InvokeVoidAsync("personalDiary.preventTagSubmit", tagInput);
     }
 
     private void AddTag()
@@ -152,7 +185,7 @@ else
 
     private void RemoveTag(string tag) => currentTags.Remove(tag);
 
-    private void HandleTagKeyDown(KeyboardEventArgs args)
+    private void HandleTagKeyUp(KeyboardEventArgs args)
     {
         if (args.Key == "Enter")
             AddTag();
@@ -160,74 +193,88 @@ else
 
     private async Task SaveEntry()
     {
-        if (currentUser == null)
+        if (currentUser == null || isSaving)
             return;
 
-        DiaryEntry entry;
-        if (Id == 0)
+        isSaving = true;
+        saveError = null;
+
+        try
         {
-            entry = new DiaryEntry
+            DiaryEntry entry;
+            if (Id == 0)
             {
-                UserId = userId,
-                CreatedAt = DateTime.UtcNow
-            };
-            DbContext.DiaryEntries.Add(entry);
-        }
-        else
-        {
-            var existing = await DbContext.DiaryEntries
-                .Include(candidate => candidate.EntryTags)
-                .ThenInclude(entryTag => entryTag.Tag)
-                .SingleOrDefaultAsync(candidate => candidate.Id == Id && candidate.UserId == userId);
-
-            if (existing == null)
-                return;
-
-            entry = existing;
-            entry.UpdatedAt = DateTime.UtcNow;
-        }
-
-        entry.Title = entryModel.Title.Trim();
-        entry.IsEncrypted = entryModel.IsEncrypted;
-        entry.Content = entryModel.IsEncrypted
-            ? EncryptionService.Encrypt(entryModel.Content, currentUser.EncryptionKey, currentUser.EncryptionIV)
-            : entryModel.Content;
-
-        var tagNames = currentTags
-            .Select(NormalizeTag)
-            .Where(tag => !string.IsNullOrWhiteSpace(tag))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var tags = await DbContext.Tags
-            .Where(tag => tag.UserId == userId && tagNames.Contains(tag.Name))
-            .ToListAsync();
-
-        var existingTagNames = tags.Select(tag => tag.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in tagNames.Where(name => !existingTagNames.Contains(name)))
-        {
-            var tag = new Tag { Name = name, UserId = userId };
-            tags.Add(tag);
-            DbContext.Tags.Add(tag);
-        }
-
-        foreach (var oldLink in entry.EntryTags.ToList())
-        {
-            if (oldLink.Tag == null || !tagNames.Contains(oldLink.Tag.Name, StringComparer.OrdinalIgnoreCase))
-            {
-                DbContext.DiaryEntryTags.Remove(oldLink);
-                entry.EntryTags.Remove(oldLink);
+                entry = new DiaryEntry
+                {
+                    UserId = userId,
+                    CreatedAt = DateTime.UtcNow
+                };
+                DbContext.DiaryEntries.Add(entry);
             }
-        }
+            else
+            {
+                var existing = await DbContext.DiaryEntries
+                    .Include(candidate => candidate.EntryTags)
+                    .ThenInclude(entryTag => entryTag.Tag)
+                    .SingleOrDefaultAsync(candidate => candidate.Id == Id && candidate.UserId == userId);
 
-        foreach (var tag in tags)
+                if (existing == null)
+                    return;
+
+                entry = existing;
+                entry.UpdatedAt = DateTime.UtcNow;
+            }
+
+            entry.Title = entryModel.Title.Trim();
+            entry.IsEncrypted = entryModel.IsEncrypted;
+            entry.Content = entryModel.IsEncrypted
+                ? EncryptionService.Encrypt(entryModel.Content, currentUser.EncryptionKey, currentUser.EncryptionIV)
+                : entryModel.Content;
+
+            var tagNames = currentTags
+                .Select(NormalizeTag)
+                .Where(tag => !string.IsNullOrWhiteSpace(tag))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var tags = await DbContext.Tags
+                .Where(tag => tag.UserId == userId && tagNames.Contains(tag.Name))
+                .ToListAsync();
+
+            var existingTagNames = tags.Select(tag => tag.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in tagNames.Where(name => !existingTagNames.Contains(name)))
+            {
+                var tag = new Tag { Name = name, UserId = userId };
+                tags.Add(tag);
+                DbContext.Tags.Add(tag);
+            }
+
+            foreach (var oldLink in entry.EntryTags.ToList())
+            {
+                if (oldLink.Tag == null || !tagNames.Contains(oldLink.Tag.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    DbContext.DiaryEntryTags.Remove(oldLink);
+                    entry.EntryTags.Remove(oldLink);
+                }
+            }
+
+            foreach (var tag in tags)
+            {
+                if (!entry.EntryTags.Any(link => ReferenceEquals(link.Tag, tag) || (tag.Id != 0 && link.TagId == tag.Id)))
+                    entry.EntryTags.Add(new DiaryEntryTag { DiaryEntry = entry, Tag = tag });
+            }
+
+            await DbContext.SaveChangesAsync();
+            NavigationManager.NavigateTo("/diary");
+        }
+        catch
         {
-            if (!entry.EntryTags.Any(link => ReferenceEquals(link.Tag, tag) || (tag.Id != 0 && link.TagId == tag.Id)))
-                entry.EntryTags.Add(new DiaryEntryTag { DiaryEntry = entry, Tag = tag });
+            saveError = "Zapis trenutačno nije moguće spremiti. Pokušajte ponovno.";
         }
-
-        await DbContext.SaveChangesAsync();
-        NavigationManager.NavigateTo("/diary");
+        finally
+        {
+            isSaving = false;
+        }
     }
 
     private static string NormalizeTag(string value)
@@ -241,11 +288,13 @@ else
     private sealed class EntryModel
     {
         [Required(ErrorMessage = "Naslov je obavezan.")]
-        [MinLength(1, ErrorMessage = "Naslov je obavezan.")]
+        [StringLength(200, ErrorMessage = "Naslov ne smije imati više od 200 znakova.")]
+        [RegularExpression(@"(?s).*\S.*", ErrorMessage = "Naslov je obavezan.")]
         public string Title { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "Sadržaj je obavezan.")]
-        [MinLength(1, ErrorMessage = "Sadržaj je obavezan.")]
+        [StringLength(50000, ErrorMessage = "Sadržaj ne smije imati više od 50.000 znakova.")]
+        [RegularExpression(@"(?s).*\S.*", ErrorMessage = "Sadržaj je obavezan.")]
         public string Content { get; set; } = string.Empty;
 
         public bool IsEncrypted { get; set; } = true;

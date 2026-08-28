@@ -1,4 +1,5 @@
 @page "/overview"
+@using System.Globalization
 @using System.Text.RegularExpressions
 @inject AppDbContext DbContext
 @inject UserContextService UserContext
@@ -66,8 +67,8 @@ else
                         @foreach (var month in monthlyActivity)
                         {
                             <div class="activity-row">
-                                <span>@month.Month.ToString("MMMM yyyy")</span>
-                                <div class="progress flex-grow-1" role="progressbar" aria-label="@month.Month.ToString("MMMM yyyy")" aria-valuenow="@month.Count" aria-valuemin="0" aria-valuemax="@maxMonthlyEntries">
+                                <span>@FormatMonth(month.Month)</span>
+                                <div class="progress flex-grow-1" role="progressbar" aria-label="@FormatMonth(month.Month)" aria-valuenow="@month.Count" aria-valuemin="0" aria-valuemax="@maxMonthlyEntries">
                                     <div class="progress-bar" style="width: @GetActivityWidth(month.Count)"></div>
                                 </div>
                                 <strong>@month.Count</strong>
@@ -118,7 +119,7 @@ else
                                         </small>
                                     }
                                 </span>
-                                <small class="text-muted">@entry.CreatedAt.ToString("dd.MM.yyyy")</small>
+                                <small class="text-muted">@ToLocalTime(entry.CreatedAt).ToString("dd.MM.yyyy.")</small>
                             </button>
                         }
                     </div>
@@ -133,7 +134,7 @@ else
     private readonly List<MonthActivity> monthlyActivity = new();
     private readonly List<TagUsage> popularTags = new();
     private int userId;
-    private int totalWords;
+    private long totalWords;
     private int entriesLastThirtyDays;
     private int currentStreak;
     private int maxMonthlyEntries = 1;
@@ -156,11 +157,12 @@ else
             .Where(entry => entry.UserId == userId)
             .ToListAsync());
 
-        totalWords = entries.Sum(entry => CountWords(GetContent(entry, currentUser)));
+        totalWords = entries.Sum(entry => (long)CountWords(GetContent(entry, currentUser)));
 
-        var today = DateTime.UtcNow.Date;
-        entriesLastThirtyDays = entries.Count(entry => entry.CreatedAt.Date >= today.AddDays(-29));
-        currentStreak = CalculateStreak(entries.Select(entry => entry.CreatedAt.Date), today);
+        var today = DateTime.Today;
+        var localEntryDates = entries.Select(entry => ToLocalTime(entry.CreatedAt).Date).ToList();
+        entriesLastThirtyDays = localEntryDates.Count(date => date >= today.AddDays(-29) && date <= today);
+        currentStreak = CalculateStreak(localEntryDates, today);
         BuildMonthlyActivity(today);
         BuildPopularTags();
         loaded = true;
@@ -186,7 +188,11 @@ else
         for (var offset = 5; offset >= 0; offset--)
         {
             var month = new DateTime(today.Year, today.Month, 1).AddMonths(-offset);
-            var count = entries.Count(entry => entry.CreatedAt.Year == month.Year && entry.CreatedAt.Month == month.Month);
+            var count = entries.Count(entry =>
+            {
+                var localDate = ToLocalTime(entry.CreatedAt);
+                return localDate.Year == month.Year && localDate.Month == month.Month;
+            });
             monthlyActivity.Add(new MonthActivity(month, count));
         }
 
@@ -217,6 +223,10 @@ else
     }
 
     private string GetActivityWidth(int count) => $"{(count * 100d / maxMonthlyEntries):0}%";
+    private static DateTime ToLocalTime(DateTime utcDateTime) =>
+        DateTime.SpecifyKind(utcDateTime, DateTimeKind.Utc).ToLocalTime();
+    private static string FormatMonth(DateTime month) =>
+        month.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("hr-HR"));
     private void EditEntry(int id) => NavigationManager.NavigateTo($"/diary/{id}");
 
     private sealed record MonthActivity(DateTime Month, int Count);

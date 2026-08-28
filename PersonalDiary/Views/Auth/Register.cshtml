@@ -5,8 +5,11 @@
 
 <div class="row justify-content-center">
     <div class="col-md-6 col-lg-5">
-        <h1 class="mb-4">Registracija</h1>
-        <form asp-action="Register" method="post">
+        <div class="auth-card">
+        <a class="auth-brand" href="/">PersonalDiary</a>
+        <h1 class="mb-2">Izradite račun</h1>
+        <p class="text-muted mb-4">Vaši zapisi pripadaju samo vama.</p>
+        <form asp-action="Register" method="post" novalidate>
             @Html.AntiForgeryToken()
             <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
             <div class="mb-3">
@@ -18,14 +21,16 @@
                 <label asp-for="Password" class="form-label">Lozinka</label>
                 <input asp-for="Password" class="form-control" autocomplete="new-password" />
                 <span asp-validation-for="Password" class="text-danger"></span>
+                <small class="form-text text-muted">Najmanje 8 znakova, uz veliko i malo slovo, broj i poseban znak.</small>
             </div>
             <div class="mb-3">
                 <label asp-for="ConfirmPassword" class="form-label">Potvrda lozinke</label>
                 <input asp-for="ConfirmPassword" class="form-control" autocomplete="new-password" />
                 <span asp-validation-for="ConfirmPassword" class="text-danger"></span>
             </div>
-            <button class="btn btn-primary" type="submit">Registriraj se</button>
-            <a class="btn btn-link" href="/login">Prijava</a>
+            <button class="btn btn-primary w-100" type="submit">Registriraj se</button>
+            <p class="text-center text-muted mt-4 mb-0">Već imate račun? <a href="/login">Prijavite se</a></p>
         </form>
+        </div>
     </div>
 </div>

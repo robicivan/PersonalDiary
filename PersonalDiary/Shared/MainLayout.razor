@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject ThemeService ThemeService
+@inject IJSRuntime JS
 @implements IDisposable
 
 <PageTitle>PersonalDiary</PageTitle>
@@ -10,18 +11,21 @@
     </div>
 
     <main>
-        <div class="top-row px-4">
+        <div class="top-row auth px-4">
             <AuthorizeView>
                 <Authorized Context="auth">
                     <span>Prijavljen kao: @auth.User.Identity?.Name</span>
-                    <a class="btn btn-sm btn-outline-secondary ms-2" href="/logout">Odjava</a>
+                    <form method="post" action="/logout" class="d-inline ms-2">
+                        <AntiforgeryToken />
+                        <button class="btn btn-sm btn-outline-secondary" type="submit">Odjava</button>
+                    </form>
                 </Authorized>
                 <NotAuthorized>
                     <a href="/login">Prijava</a>
                 </NotAuthorized>
             </AuthorizeView>
 
-            <button class="btn btn-sm theme-toggle ms-3" @onclick="ThemeService.Toggle">
+            <button class="btn btn-sm theme-toggle ms-3" type="button" title="Promijeni temu" @onclick="ToggleThemeAsync">
                 @(ThemeService.IsDark ? "☀️ Svijetla" : "🌙 Tamna")
             </button>
         </div>
@@ -36,6 +40,22 @@
     protected override void OnInitialized()
     {
         ThemeService.OnThemeChanged += StateHasChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        var savedTheme = await JS.InvokeAsync<string?>("personalDiary.getTheme");
+        if (string.Equals(savedTheme, "dark", StringComparison.Ordinal))
+            ThemeService.SetTheme(true);
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        ThemeService.Toggle();
+        await JS.InvokeVoidAsync("personalDiary.setTheme", ThemeService.IsDark ? "dark" : "light");
     }
 
     public void Dispose()

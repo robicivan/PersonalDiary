@@ -8,6 +8,8 @@ namespace PersonalDiary.ViewModels
         public string Username { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "Lozinka je obavezna.")]
+        [DataType(DataType.Password)]
+        [StringLength(100, ErrorMessage = "Lozinka ne smije imati više od 100 znakova.")]
         public string Password { get; set; } = string.Empty;
 
         public string? ReturnUrl { get; set; }
@@ -23,6 +25,7 @@ namespace PersonalDiary.ViewModels
         public string Username { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "Lozinka je obavezna.")]
+        [DataType(DataType.Password)]
         [StringLength(100, MinimumLength = 8,
             ErrorMessage = "Lozinka mora imati najmanje 8 znakova.")]
         [RegularExpression(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).+$",
@@ -30,6 +33,7 @@ namespace PersonalDiary.ViewModels
         public string Password { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "Potvrda lozinke je obavezna.")]
+        [DataType(DataType.Password)]
         [Compare(nameof(Password), ErrorMessage = "Lozinke se ne podudaraju.")]
         public string ConfirmPassword { get; set; } = string.Empty;
     }

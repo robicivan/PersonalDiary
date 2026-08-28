@@ -1,0 +1,21 @@
+@{
+    var statusCode = ViewData["StatusCode"] as int? ?? 500;
+    var isNotFound = statusCode == StatusCodes.Status404NotFound;
+    ViewData["Title"] = isNotFound ? "Stranica nije pronađena" : "Zahtjev nije uspio";
+}
+
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-5">
+        <div class="auth-card text-center">
+            <a class="auth-brand" href="/">PersonalDiary</a>
+            <div class="status-code">@statusCode</div>
+            <h1>@(isNotFound ? "Stranica nije pronađena" : "Zahtjev nije moguće obraditi")</h1>
+            <p class="text-muted">
+                @(isNotFound
+                    ? "Provjerite adresu ili se vratite na početnu stranicu."
+                    : "Pokušajte ponovno ili se vratite na početnu stranicu.")
+            </p>
+            <a class="btn btn-primary" href="/">Povratak na početnu</a>
+        </div>
+    </div>
+</div>

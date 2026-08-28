@@ -5,6 +5,8 @@
 @inject EncryptionService EncryptionService
 @inject IJSRuntime JS
 
+<PageTitle>Moj dnevnik</PageTitle>
+
 <h1>Moj dnevnik</h1>
 
 @if (userId == 0)
@@ -25,11 +27,12 @@ else
     <div class="mb-3 position-relative">
         <input type="search" class="form-control pe-5"
                placeholder="Pretraži po naslovu ili sadržaju..."
+               aria-label="Pretraži zapise"
                @bind="searchQuery" @bind:event="oninput" />
         @if (!string.IsNullOrWhiteSpace(searchQuery))
         {
             <button class="btn btn-sm position-absolute top-50 end-0 translate-middle-y me-2 p-0 border-0 bg-transparent text-muted"
-                    @onclick="ClearSearch" title="Obriši pretragu">✕</button>
+                    @onclick="ClearSearch" title="Obriši pretragu" aria-label="Obriši pretragu">✕</button>
         }
     </div>
 
@@ -71,6 +74,10 @@ else
                 <button class="btn btn-outline-secondary w-100" @onclick="ClearFilters">Očisti filtre</button>
             </div>
         </div>
+        @if (DateRangeInvalid)
+        {
+            <div class="text-danger mt-2" role="alert">Početni datum mora biti prije završnog datuma.</div>
+        }
     </div>
 
     @if (!FilteredEntries.Any())
@@ -79,12 +86,13 @@ else
     }
     else
     {
-        <table class="table table-striped align-middle">
+        <div class="table-responsive diary-table-wrapper">
+        <table class="table table-striped align-middle diary-table mb-0">
             <thead>
                 <tr>
                     <th>Naslov</th>
                     <th>Oznake</th>
-                    <th>Datum (UTC)</th>
+                    <th>Datum</th>
                     <th>Šifrirano</th>
                     <th>Akcije</th>
                 </tr>
@@ -101,10 +109,10 @@ else
                             }
                         </td>
                         <td>
-                            @entry.CreatedAt.ToString("yyyy-MM-dd HH:mm")
+                            @ToLocalTime(entry.CreatedAt).ToString("dd.MM.yyyy. HH:mm")
                             @if (entry.UpdatedAt is not null)
                             {
-                                <small class="d-block text-muted">Uređeno @entry.UpdatedAt.Value.ToString("yyyy-MM-dd HH:mm")</small>
+                                <small class="d-block text-muted">Uređeno @ToLocalTime(entry.UpdatedAt.Value).ToString("dd.MM.yyyy. HH:mm")</small>
                             }
                         </td>
                         <td>@(entry.IsEncrypted ? "DA" : "NE")</td>
@@ -116,6 +124,7 @@ else
                 }
             </tbody>
         </table>
+        </div>
     }
 }
 
@@ -132,8 +141,11 @@ else
     private int userId;
     private bool entriesLoaded;
 
+    private bool DateRangeInvalid => fromDate is not null && toDate is not null && fromDate > toDate;
+    private bool HasActiveFilters => !string.IsNullOrWhiteSpace(searchQuery) || activeTag is not null || fromDate is not null || toDate is not null;
+
     private string EmptyMessage => string.IsNullOrWhiteSpace(searchQuery)
-        ? "Trenutno ne postoji nijedan zapis za odabrane filtre."
+        ? HasActiveFilters ? "Nema zapisa za odabrane filtre." : "Trenutno nema zapisa."
         : $"Nema rezultata za „{searchQuery}“.";
 
     private IEnumerable<DiaryEntry> FilteredEntries
@@ -142,8 +154,11 @@ else
         {
             var result = entries.AsEnumerable();
 
+            if (DateRangeInvalid)
+                return Enumerable.Empty<DiaryEntry>();
+
             if (activeTag != null)
-                result = result.Where(entry => entry.GetTagList().Contains(activeTag));
+                result = result.Where(entry => entry.GetTagList().Contains(activeTag, StringComparer.OrdinalIgnoreCase));
 
             if (!string.IsNullOrWhiteSpace(searchQuery))
             {
@@ -154,10 +169,10 @@ else
             }
 
             if (fromDate is not null)
-                result = result.Where(entry => entry.CreatedAt.Date >= fromDate.Value.Date);
+                result = result.Where(entry => ToLocalTime(entry.CreatedAt).Date >= fromDate.Value.Date);
 
             if (toDate is not null)
-                result = result.Where(entry => entry.CreatedAt.Date <= toDate.Value.Date);
+                result = result.Where(entry => ToLocalTime(entry.CreatedAt).Date <= toDate.Value.Date);
 
             return sortOrder switch
             {
@@ -241,10 +256,14 @@ else
 
         builder.AddContent(0, title[..index]);
         builder.OpenElement(1, "mark");
-        builder.AddContent(2, title.Substring(index, query.Length));
+        builder.AddAttribute(2, "class", "search-highlight");
+        builder.AddContent(3, title.Substring(index, query.Length));
         builder.CloseElement();
-        builder.AddContent(3, title[(index + query.Length)..]);
+        builder.AddContent(4, title[(index + query.Length)..]);
     };
+
+    private static DateTime ToLocalTime(DateTime utcDateTime) =>
+        DateTime.SpecifyKind(utcDateTime, DateTimeKind.Utc).ToLocalTime();
 
     private void CreateEntry() => NavigationManager.NavigateTo("/diary/new");
     private void EditEntry(int id) => NavigationManager.NavigateTo($"/diary/{id}");

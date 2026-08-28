@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 
-namespace PersonalDiary.Services
+namespace PersonalDiary.Shared
 {
     /// <summary>
     /// Reads the authenticated user from the server-side cookie-backed auth state.

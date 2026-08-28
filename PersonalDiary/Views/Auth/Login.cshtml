@@ -5,8 +5,15 @@
 
 <div class="row justify-content-center">
     <div class="col-md-6 col-lg-5">
-        <h1 class="mb-4">Prijava</h1>
-        <form asp-action="Login" method="post">
+        <div class="auth-card">
+        <a class="auth-brand" href="/">PersonalDiary</a>
+        <h1 class="mb-2">Dobro došli</h1>
+        <p class="text-muted mb-4">Prijavite se kako biste nastavili pisati svoj privatni dnevnik.</p>
+        @if (TempData["SuccessMessage"] is string successMessage)
+        {
+            <div class="alert alert-success" role="status">@successMessage</div>
+        }
+        <form asp-action="Login" method="post" novalidate>
             @Html.AntiForgeryToken()
             <input asp-for="ReturnUrl" type="hidden" />
 
@@ -21,8 +28,9 @@
                 <input asp-for="Password" class="form-control" autocomplete="current-password" />
                 <span asp-validation-for="Password" class="text-danger"></span>
             </div>
-            <button class="btn btn-primary" type="submit">Prijavi se</button>
-            <a class="btn btn-link" href="/register">Registracija</a>
+            <button class="btn btn-primary w-100" type="submit">Prijavi se</button>
+            <p class="text-center text-muted mt-4 mb-0">Nemate račun? <a href="/register">Registrirajte se</a></p>
         </form>
+        </div>
     </div>
 </div>

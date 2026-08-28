@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using PersonalDiary.Services;
 using PersonalDiary.ViewModels;
 
@@ -27,6 +28,7 @@ namespace PersonalDiary.Controllers
 
         [HttpPost("/login")]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> Login(LoginViewModel model)
         {
             model.ReturnUrl = NormalizeReturnUrl(model.ReturnUrl);
@@ -56,6 +58,7 @@ namespace PersonalDiary.Controllers
 
         [HttpPost("/register")]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> Register(RegisterViewModel model)
         {
             if (!ModelState.IsValid)
@@ -63,15 +66,16 @@ namespace PersonalDiary.Controllers
 
             if (!await _authService.RegisterAsync(model.Username, model.Password))
             {
-                ModelState.AddModelError(nameof(model.Username),
-                    "Korisničko ime već postoji ili podaci nisu valjani.");
+                ModelState.AddModelError(nameof(model.Username), "Korisničko ime već postoji.");
                 return View(model);
             }
 
+            TempData["SuccessMessage"] = "Registracija je uspješna. Sada se možete prijaviti.";
             return Redirect("/login");
         }
 
-        [HttpGet("/logout")]
+        [HttpPost("/logout")]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
